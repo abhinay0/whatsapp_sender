@@ -1,0 +1,16 @@
+# Virtual environment
+.venv/
+
+# Chrome profile (session data - auto-generated)
+chrome_profile/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Progress tracking files
+*_updated.xlsx
+
+# OS files
+.DS_Store
+Thumbs.db

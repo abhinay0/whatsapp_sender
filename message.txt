@@ -1,0 +1,8 @@
+Greetings!
+
+This is a sample message. Please edit this file with your own message.
+
+The script will automatically add "Dear {Name}," at the top of each message.
+
+Best regards,
+Your Name
