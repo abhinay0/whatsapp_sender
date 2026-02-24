@@ -1,4 +1,5 @@
 import os
+import re
 import time
 import random
 import urllib.parse
@@ -117,7 +118,11 @@ def main():
 
     print("📋 Found columns:", list(df.columns))
 
-    for col in [NAME_COLUMN, PHONE_COLUMN]:
+    # Validate required columns
+    required_cols = [PHONE_COLUMN]
+    if NAME_COLUMN:
+        required_cols.append(NAME_COLUMN)
+    for col in required_cols:
         if col not in df.columns:
             print(f"Error: Column '{col}' not found in your file!")
             print(f"Available columns: {list(df.columns)}")
@@ -177,23 +182,39 @@ def main():
         if not raw_phone or raw_phone.lower() == 'nan':
             continue
 
-        number = raw_phone.split(".")[0].strip()
+        # Clean the phone number:
+        # - Remove non-breaking spaces and regular whitespace
+        # - If multiple numbers (separated by \n or comma), take the first one
+        # - Remove decimal point from float conversion (e.g., 9876543210.0)
+        cleaned = raw_phone.replace('\xa0', '').strip()
+        # Split by newline or comma, take the first number
+        first_number = re.split(r'[\n,]', cleaned)[0].strip()
+        # Remove decimal point (from .numbers float)
+        number = first_number.split(".")[0].strip()
+        # Remove any remaining non-digit characters
+        number = re.sub(r'[^\d]', '', number)
+        # Add country code if it's a 10-digit Indian number
+        if len(number) == 10:
+            number = "91" + number
 
-        raw_name = str(row.get(NAME_COLUMN, ""))
-        if not raw_name or raw_name.lower() == 'nan':
-            name = "Sir/Madam"
-        else:
-            name = raw_name.strip()
+        # Get name if NAME_COLUMN is configured
+        name = None
+        if NAME_COLUMN and NAME_COLUMN in df.columns:
+            raw_name = str(row.get(NAME_COLUMN, ""))
+            if raw_name and raw_name.lower() != 'nan':
+                name = raw_name.strip()
 
+        display_label = name if name else number
         print(f"\n{'─' * 50}")
-        print(f"📤 [{sent_count + 1}/{BATCH_LIMIT}] Sending to: {name}")
+        print(f"📤 [{sent_count + 1}/{BATCH_LIMIT}] Sending to: {display_label}")
         print(f"   📞 Number: {number}")
 
-        personal_message = f"Dear {name},\n\n{base_message}"
+        # Send message as-is from message.txt (no personalization)
+        message_to_send = base_message
 
         try:
             # -------- STEP 1: SEND TEXT MESSAGE --------
-            encoded_msg = urllib.parse.quote(personal_message)
+            encoded_msg = urllib.parse.quote(message_to_send)
             url = f"https://web.whatsapp.com/send?phone={number}&text={encoded_msg}"
             driver.get(url)
             time.sleep(PAGE_LOAD_DELAY)
@@ -226,7 +247,7 @@ def main():
             time.sleep(1)
 
             msg_box.send_keys(Keys.ENTER)
-            print(f"   ✅ Text message sent to {name} ({number})")
+            print(f"   ✅ Text message sent to {display_label}")
             time.sleep(MESSAGE_SEND_DELAY)
 
             # -------- STEP 2: SEND ALL FILES AT ONCE --------
@@ -350,7 +371,7 @@ def main():
             time.sleep(delay)
 
         except Exception as e:
-            print(f"   ❌ Error sending to {name} ({number}): {e}")
+            print(f"   ❌ Error sending to {display_label}: {e}")
             df.at[index, STATUS_COLUMN] = "FAILED"
             save_contacts(df, contacts_path, ext)
             continue
