@@ -46,10 +46,8 @@ DOCS_FOLDER = os.path.join(BASE_DIR, "Docs")
 # List the exact file names you want to attach.
 # These files must exist inside DOCS_FOLDER.
 FILES_TO_SEND = [
-    "SPIRIT AI Academic.pdf",
-    "SPIRIT AI SOLUTIONS Training Proposal.pdf",
-    "SPIRIT AI SOLUTIONS Training.jpeg",
-    "SPIRITAI SOLUTIONS Training Overview.pdf",
+    "example.pdf",
+  
 ]
 
 # ─────────────────────────────────────────────────────────────────────
