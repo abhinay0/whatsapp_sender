@@ -23,10 +23,29 @@ from config import (
 
 
 def load_contacts(file_path, header_row=0):
-    """Load contacts from .xlsx, .csv, or .numbers file."""
+    """Load contacts from .xlsx, .csv, .numbers, or .txt file."""
     ext = os.path.splitext(file_path)[1].lower()
 
-    if ext == '.csv':
+    if ext == '.txt':
+        # Simple text file: one phone number per line
+        with open(file_path, 'r', encoding='utf-8') as f:
+            lines = [line.strip() for line in f if line.strip()]
+        df = pd.DataFrame({PHONE_COLUMN: lines, STATUS_COLUMN: None})
+        # Load progress from sent_log.txt if it exists
+        log_path = os.path.join(os.path.dirname(file_path), 'sent_log.txt')
+        if os.path.exists(log_path):
+            with open(log_path, 'r') as lf:
+                sent_entries = {}
+                for line in lf:
+                    parts = line.strip().split('|')
+                    if len(parts) == 2:
+                        sent_entries[parts[0]] = parts[1]
+            for i, row in df.iterrows():
+                phone_str = str(row[PHONE_COLUMN]).strip()
+                if phone_str in sent_entries:
+                    df.at[i, STATUS_COLUMN] = sent_entries[phone_str]
+        return df, ext
+    elif ext == '.csv':
         df = pd.read_csv(file_path, header=header_row)
     elif ext in ['.xls', '.xlsx']:
         df = pd.read_excel(file_path, header=header_row)
@@ -38,7 +57,7 @@ def load_contacts(file_path, header_row=0):
         data = tables[0].rows(values_only=True)
         df = pd.DataFrame(data[header_row + 1:], columns=data[header_row])
     else:
-        print(f"Unsupported file format: {ext}. Use .xlsx, .csv, or .numbers.")
+        print(f"Unsupported file format: {ext}. Use .txt, .xlsx, .csv, or .numbers.")
         exit()
 
     # Clean column names
@@ -57,7 +76,17 @@ def load_contacts(file_path, header_row=0):
 
 def save_contacts(df, file_path, ext):
     """Save updated contacts back to the file."""
-    if ext == '.csv':
+    if ext == '.txt':
+        # For .txt files, save progress to sent_log.txt (keeps original file clean)
+        log_path = os.path.join(os.path.dirname(file_path), 'sent_log.txt')
+        with open(log_path, 'w') as lf:
+            for _, row in df.iterrows():
+                status = row.get(STATUS_COLUMN, '')
+                if pd.notna(status) and str(status).strip():
+                    phone = str(row[PHONE_COLUMN]).strip()
+                    lf.write(f"{phone}|{status}\n")
+        print(f"  (Progress saved to sent_log.txt)")
+    elif ext == '.csv':
         df.to_csv(file_path, index=False)
     elif ext in ['.xls', '.xlsx']:
         df.to_excel(file_path, index=False)

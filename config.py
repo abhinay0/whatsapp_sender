@@ -11,10 +11,10 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # ─────────────────────────────────────────────────────────────────────
 #  CONTACTS FILE
 # ─────────────────────────────────────────────────────────────────────
-# The file containing phone numbers and names.
-# Supported formats: .xlsx, .csv, .numbers (Apple)
-# Place it in the project root folder, or provide a full path.
-CONTACTS_FILE = "contacts.numbers"
+# The file containing phone numbers.
+# Supported formats: .txt (one number per line), .xlsx, .csv, .numbers (Apple)
+# For .txt: just paste one phone number per line, no headers needed!
+CONTACTS_FILE = "contacts.txt"
 
 # Header row index in your contacts file (0-indexed).
 # Set to 0 if the first row contains column headers like "Phone", "Name".
@@ -56,7 +56,7 @@ FILES_TO_SEND = [
 #  BATCH & DELAY SETTINGS
 # ─────────────────────────────────────────────────────────────────────
 # Maximum number of messages to send in one run.
-BATCH_LIMIT = 2
+BATCH_LIMIT = 20
 
 # Delay (in seconds) after the page loads before sending message.
 PAGE_LOAD_DELAY = 2
@@ -65,7 +65,7 @@ PAGE_LOAD_DELAY = 2
 MESSAGE_SEND_DELAY = 2
 
 # Delay (in seconds) to wait for file previews to load after attaching.
-FILE_PREVIEW_DELAY = 3
+FILE_PREVIEW_DELAY = 2
 
 # Delay range (in seconds) between each contact (random value picked).
 # Helps avoid detection. Format: (min_seconds, max_seconds)

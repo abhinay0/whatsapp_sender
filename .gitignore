@@ -10,6 +10,7 @@ __pycache__/
 
 # Progress tracking files
 *_updated.xlsx
+sent_log.txt
 
 # OS files
 .DS_Store
