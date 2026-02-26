@@ -56,7 +56,7 @@ FILES_TO_SEND = [
 #  BATCH & DELAY SETTINGS
 # ─────────────────────────────────────────────────────────────────────
 # Maximum number of messages to send in one run.
-BATCH_LIMIT = 20
+BATCH_LIMIT = 2
 
 # Delay (in seconds) after the page loads before sending message.
 PAGE_LOAD_DELAY = 2

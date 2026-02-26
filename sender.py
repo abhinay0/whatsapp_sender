@@ -10,6 +10,7 @@ from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.common.action_chains import ActionChains
 
 # Import all settings from config.py
 from config import (
@@ -22,16 +23,137 @@ from config import (
 )
 
 
+# ────────────────────────────────────────────────────────────
+#  PHONE NUMBER UTILITIES
+# ────────────────────────────────────────────────────────────
+
+def clean_single_number(raw):
+    """Clean a single phone number string and return it with country code."""
+    num = raw.replace('\xa0', '').strip()       # remove non-breaking spaces
+    num = num.split(".")[0].strip()              # remove .0 from float
+    num = re.sub(r'[^\d]', '', num)             # keep digits only
+    if len(num) == 10:
+        num = "91" + num                         # add India country code
+    return num if len(num) >= 10 else None
+
+
+def extract_all_numbers(raw_phone):
+    """
+    Extract ALL phone numbers from a cell.
+    Handles: newline-separated, comma-separated, space-separated, merged numbers.
+    Returns a list of cleaned numbers.
+    """
+    if not raw_phone or str(raw_phone).lower() == 'nan':
+        return []
+
+    raw = str(raw_phone).replace('\xa0', ' ').strip()
+
+    # Split by newline, comma, or multiple spaces
+    parts = re.split(r'[\n,]+', raw)
+
+    numbers = []
+    for part in parts:
+        part = part.strip()
+        if not part:
+            continue
+        cleaned = clean_single_number(part)
+        if cleaned and cleaned not in numbers:  # deduplicate
+            numbers.append(cleaned)
+
+    return numbers
+
+
+# ────────────────────────────────────────────────────────────
+#  EXCEL → contacts.txt EXTRACTION
+# ────────────────────────────────────────────────────────────
+
+def extract_from_excel(excel_path, output_txt="contacts.txt", phone_col="Phone"):
+    """
+    Extract all phone numbers from an Excel/CSV/Numbers file and save to contacts.txt.
+    Usage: python sender.py --extract myfile.xlsx
+    """
+    # Resolve relative paths
+    if not os.path.isabs(excel_path):
+        excel_path = os.path.join(BASE_DIR, excel_path)
+
+    if not os.path.exists(excel_path):
+        print(f"❌ File not found: {excel_path}")
+        return
+
+    ext = os.path.splitext(excel_path)[1].lower()
+
+    if ext == '.csv':
+        df = pd.read_csv(excel_path)
+    elif ext in ['.xls', '.xlsx']:
+        df = pd.read_excel(excel_path)
+    elif ext == '.numbers':
+        from numbers_parser import Document
+        doc = Document(excel_path)
+        data = doc.sheets[0].tables[0].rows(values_only=True)
+        df = pd.DataFrame(data[1:], columns=data[0])
+    else:
+        print(f"❌ Unsupported format: {ext}")
+        return
+
+    # Clean column names
+    df.columns = [str(c).strip() for c in df.columns]
+
+    # Try to find the phone column
+    phone_column = None
+    for col in df.columns:
+        if col.lower() in ['phone', 'mobile', 'number', 'contact', 'phone number', 'mobile number']:
+            phone_column = col
+            break
+
+    if phone_column is None:
+        # Use the first column as phone numbers
+        phone_column = df.columns[0]
+        print(f"⚠️  No 'Phone' column found, using first column: '{phone_column}'")
+
+    all_numbers = []
+    for val in df[phone_column]:
+        nums = extract_all_numbers(val)
+        all_numbers.extend(nums)
+
+    # Deduplicate while preserving order
+    seen = set()
+    unique_numbers = []
+    for n in all_numbers:
+        if n not in seen:
+            seen.add(n)
+            unique_numbers.append(n)
+
+    output_path = os.path.join(BASE_DIR, output_txt)
+    with open(output_path, 'w') as f:
+        for n in unique_numbers:
+            f.write(n + '\n')
+
+    print(f"✅ Extracted {len(unique_numbers)} unique numbers from '{os.path.basename(excel_path)}'")
+    print(f"   Saved to: {output_path}")
+    print(f"   (Removed {len(all_numbers) - len(unique_numbers)} duplicates)")
+
+
+# ────────────────────────────────────────────────────────────
+#  CONTACTS LOADING & SAVING
+# ────────────────────────────────────────────────────────────
+
 def load_contacts(file_path, header_row=0):
-    """Load contacts from .xlsx, .csv, .numbers, or .txt file."""
+    """Load contacts from .txt, .xlsx, .csv, or .numbers file."""
     ext = os.path.splitext(file_path)[1].lower()
 
     if ext == '.txt':
-        # Simple text file: one phone number per line
         with open(file_path, 'r', encoding='utf-8') as f:
             lines = [line.strip() for line in f if line.strip()]
-        df = pd.DataFrame({PHONE_COLUMN: lines, STATUS_COLUMN: None})
-        # Load progress from sent_log.txt if it exists
+
+        # Expand multi-number lines into separate entries
+        all_numbers = []
+        for line in lines:
+            nums = extract_all_numbers(line)
+            all_numbers.extend(nums)
+
+        df = pd.DataFrame({PHONE_COLUMN: all_numbers, STATUS_COLUMN: None})
+
+        # Load progress from sent_log.txt
         log_path = os.path.join(os.path.dirname(file_path), 'sent_log.txt')
         if os.path.exists(log_path):
             with open(log_path, 'r') as lf:
@@ -45,6 +167,7 @@ def load_contacts(file_path, header_row=0):
                 if phone_str in sent_entries:
                     df.at[i, STATUS_COLUMN] = sent_entries[phone_str]
         return df, ext
+
     elif ext == '.csv':
         df = pd.read_csv(file_path, header=header_row)
     elif ext in ['.xls', '.xlsx']:
@@ -52,9 +175,7 @@ def load_contacts(file_path, header_row=0):
     elif ext == '.numbers':
         from numbers_parser import Document
         doc = Document(file_path)
-        sheets = doc.sheets
-        tables = sheets[0].tables
-        data = tables[0].rows(values_only=True)
+        data = doc.sheets[0].tables[0].rows(values_only=True)
         df = pd.DataFrame(data[header_row + 1:], columns=data[header_row])
     else:
         print(f"Unsupported file format: {ext}. Use .txt, .xlsx, .csv, or .numbers.")
@@ -77,7 +198,6 @@ def load_contacts(file_path, header_row=0):
 def save_contacts(df, file_path, ext):
     """Save updated contacts back to the file."""
     if ext == '.txt':
-        # For .txt files, save progress to sent_log.txt (keeps original file clean)
         log_path = os.path.join(os.path.dirname(file_path), 'sent_log.txt')
         with open(log_path, 'w') as lf:
             for _, row in df.iterrows():
@@ -95,6 +215,10 @@ def save_contacts(df, file_path, ext):
         df.to_excel(fallback, index=False)
         print(f"  (Progress saved to {os.path.basename(fallback)})")
 
+
+# ────────────────────────────────────────────────────────────
+#  WHATSAPP CONNECTION MONITORING
+# ────────────────────────────────────────────────────────────
 
 def wait_for_whatsapp_load(driver, timeout=60):
     """Wait for WhatsApp Web to load. Auto-detects login state."""
@@ -118,20 +242,261 @@ def wait_for_whatsapp_load(driver, timeout=60):
             qr = driver.find_elements(By.XPATH, '//canvas[@aria-label="Scan this QR code to link a device!"]')
             if qr:
                 print("📱 QR Code detected. Please scan it with your phone.")
-                input("   Press Enter here AFTER scanning and chats have loaded...")
-                return True
+                print("   ⏳ Waiting for you to scan and login...")
+                # Auto-wait for login instead of requiring Enter
+                while True:
+                    time.sleep(3)
+                    try:
+                        sp = driver.find_elements(By.XPATH, '//div[@id="pane-side"]')
+                        if sp:
+                            print("✅ Login detected! Proceeding...\n")
+                            return True
+                    except:
+                        pass
         except:
             pass
 
-    input("Could not auto-detect login state. Please ensure WhatsApp is loaded, then press Enter...")
+    input("Could not auto-detect login state. Press Enter after WhatsApp is loaded...")
     return True
 
 
+def check_whatsapp_connection(driver):
+    """
+    Check if WhatsApp is still connected. If disconnected,
+    wait for reconnection automatically.
+    Returns True when connected.
+    """
+    try:
+        # Check for common disconnect indicators
+        page_src = driver.page_source.lower()
+
+        # Check for "Phone not connected" or similar banners
+        disconnect_indicators = [
+            "phone not connected",
+            "computer not connected",
+            "trying to reach phone",
+            "connect your phone",
+            "1000 messages to sync",
+        ]
+
+        is_disconnected = any(ind in page_src for ind in disconnect_indicators)
+
+        # Also check if QR code appeared (session expired)
+        qr_codes = driver.find_elements(By.XPATH, '//canvas[@aria-label="Scan this QR code to link a device!"]')
+
+        if qr_codes:
+            print("\n   🔄 WhatsApp session expired! QR code detected.")
+            print("   � Please scan the QR code with your phone...")
+            print("   ⏳ Waiting for you to login again...")
+
+            while True:
+                time.sleep(5)
+                try:
+                    sp = driver.find_elements(By.XPATH, '//div[@id="pane-side"]')
+                    if sp:
+                        print("   ✅ Re-connected! Resuming...\n")
+                        time.sleep(3)  # extra buffer after reconnect
+                        return True
+                except:
+                    pass
+
+        elif is_disconnected:
+            print("\n   � WhatsApp disconnected. Waiting for reconnection...")
+
+            for attempt in range(60):  # wait up to 5 minutes
+                time.sleep(5)
+                try:
+                    new_src = driver.page_source.lower()
+                    still_disconnected = any(ind in new_src for ind in disconnect_indicators)
+                    if not still_disconnected:
+                        print("   ✅ Reconnected! Resuming...\n")
+                        time.sleep(2)
+                        return True
+                except:
+                    pass
+
+                if attempt % 6 == 0 and attempt > 0:
+                    print(f"   ⏳ Still waiting... ({attempt * 5}s)")
+
+            print("   ⚠️ Could not reconnect after 5 minutes.")
+            input("   Press Enter to retry or Ctrl+C to stop...")
+            return True
+
+    except Exception as e:
+        # If we can't even check the page, it's probably fine
+        pass
+
+    return True
+
+
+# ────────────────────────────────────────────────────────────
+#  MAIN SENDING LOGIC
+# ────────────────────────────────────────────────────────────
+
+def send_to_number(driver, wait, number, message_to_send, all_files):
+    """
+    Send a message and files to a single phone number.
+    Returns: "SENT", "INVALID", or raises an exception on failure.
+    """
+    encoded_msg = urllib.parse.quote(message_to_send)
+    url = f"https://web.whatsapp.com/send?phone={number}&text={encoded_msg}"
+    driver.get(url)
+    time.sleep(PAGE_LOAD_DELAY)
+
+    # Check for invalid number
+    page_src = driver.page_source.lower()
+    if "phone number shared via url is invalid" in page_src:
+        print(f"   ❌ Invalid number: {number}")
+        return "INVALID"
+
+    # Check for error popup
+    try:
+        ok_btns = driver.find_elements(By.XPATH, '//div[@role="button"]')
+        for btn in ok_btns:
+            if btn.text.strip().upper() == "OK":
+                print(f"   ❌ Error popup for: {number}")
+                btn.click()
+                time.sleep(1)
+                return "INVALID"
+    except:
+        pass
+
+    # Wait for message input
+    msg_box = wait.until(
+        EC.presence_of_element_located(
+            (By.XPATH, '//div[@contenteditable="true"][@data-tab="10"]')
+        )
+    )
+    time.sleep(1)
+
+    # Send the message
+    msg_box.send_keys(Keys.ENTER)
+    print(f"   ✅ Text message sent!")
+    time.sleep(MESSAGE_SEND_DELAY)
+
+    # -------- SEND ALL FILES AT ONCE --------
+    if all_files:
+        print(f"   📎 Attaching {len(all_files)} file(s)...")
+
+        attach_selectors = [
+            '//span[@data-icon="plus"]',
+            '//span[@data-icon="attach-menu-plus"]',
+            '//span[@data-icon="clip"]',
+            '//div[@title="Attach"]',
+            '//button[contains(@aria-label,"Attach")]',
+            '//span[@data-testid="clip"]',
+        ]
+        attach_clicked = False
+        for sel in attach_selectors:
+            try:
+                attach_btn = WebDriverWait(driver, 5).until(
+                    EC.element_to_be_clickable((By.XPATH, sel))
+                )
+                attach_btn.click()
+                attach_clicked = True
+                break
+            except:
+                continue
+
+        if not attach_clicked:
+            print("      ⚠️ Could not open attach menu.")
+        else:
+            time.sleep(1)
+
+            doc_menu_selectors = [
+                '//button[.//span[contains(text(),"Document")]]',
+                '//li[.//span[contains(text(),"Document")]]',
+                '//div[contains(text(),"Document")]',
+                '//span[contains(text(),"Document")]',
+                '//button[contains(@aria-label,"Document")]',
+            ]
+            for sel in doc_menu_selectors:
+                try:
+                    menu_item = WebDriverWait(driver, 3).until(
+                        EC.element_to_be_clickable((By.XPATH, sel))
+                    )
+                    menu_item.click()
+                    break
+                except:
+                    continue
+
+            time.sleep(1)
+
+            inputs = driver.find_elements(By.XPATH, '//input[@type="file"]')
+            target_input = None
+            for inp in inputs:
+                accept = inp.get_attribute("accept") or ""
+                if accept == "*":
+                    target_input = inp
+                    break
+            if target_input is None and inputs:
+                target_input = inputs[-1]
+
+            if target_input:
+                driver.execute_script(
+                    "arguments[0].setAttribute('multiple', 'multiple');",
+                    target_input
+                )
+
+                all_paths = "\n".join(all_files)
+                target_input.send_keys(all_paths)
+                print(f"      📄 Files loaded, waiting for preview...")
+                time.sleep(FILE_PREVIEW_DELAY)
+
+                # Check for rejection popup
+                try:
+                    popup_btns = driver.find_elements(By.XPATH, '//div[@role="button"]')
+                    for btn in popup_btns:
+                        if btn.text.strip().upper() == "OK":
+                            print("      ⚠️ Some files rejected.")
+                            btn.click()
+                            time.sleep(1)
+                            break
+                except:
+                    pass
+
+                # Click send
+                send_selectors = [
+                    '//span[@data-icon="send"]',
+                    '//span[@data-icon="send-light"]',
+                    '//div[@aria-label="Send"]',
+                    '//button[contains(@aria-label,"Send")]',
+                    '//span[@data-testid="send"]',
+                ]
+                sent_docs = False
+                for sel in send_selectors:
+                    try:
+                        send_btn = WebDriverWait(driver, 8).until(
+                            EC.element_to_be_clickable((By.XPATH, sel))
+                        )
+                        send_btn.click()
+                        sent_docs = True
+                        break
+                    except:
+                        continue
+
+                if sent_docs:
+                    print(f"      ✅ All {len(all_files)} files sent!")
+                else:
+                    ActionChains(driver).send_keys(Keys.ENTER).perform()
+                    print(f"      ✅ Files sent (Enter)!")
+
+            time.sleep(3)
+
+    return "SENT"
+
+
 def main():
+    # Handle --extract command
+    import sys
+    if len(sys.argv) >= 3 and sys.argv[1] == '--extract':
+        extract_from_excel(sys.argv[2])
+        return
+
     # 1. Load message
     msg_path = os.path.join(BASE_DIR, MESSAGE_FILE)
     if not os.path.exists(msg_path):
-        print(f"Error: {MESSAGE_FILE} not found! Create it and paste your message inside.")
+        print(f"Error: {MESSAGE_FILE} not found!")
         exit()
 
     with open(msg_path, 'r', encoding='utf-8') as f:
@@ -147,14 +512,13 @@ def main():
 
     print("📋 Found columns:", list(df.columns))
 
-    # Validate required columns
     required_cols = [PHONE_COLUMN]
     if NAME_COLUMN:
         required_cols.append(NAME_COLUMN)
     for col in required_cols:
         if col not in df.columns:
-            print(f"Error: Column '{col}' not found in your file!")
-            print(f"Available columns: {list(df.columns)}")
+            print(f"Error: Column '{col}' not found!")
+            print(f"Available: {list(df.columns)}")
             exit()
 
     if STATUS_COLUMN not in df.columns:
@@ -165,6 +529,10 @@ def main():
     total = df.shape[0]
     print(f"📊 Total contacts: {total} | Pending: {pending} | Already sent: {total - pending}")
 
+    if pending == 0:
+        print("\n✅ All contacts already processed! Delete sent_log.txt to reset.")
+        return
+
     # 3. Prepare documents
     all_files = []
     for file_name in FILES_TO_SEND:
@@ -172,16 +540,16 @@ def main():
         if os.path.exists(file_path):
             all_files.append(file_path)
         else:
-            print(f"⚠️  WARNING: '{file_name}' not found in {DOCS_FOLDER}. Skipping.")
+            print(f"⚠️  WARNING: '{file_name}' not found in {DOCS_FOLDER}.")
 
     if all_files:
         print(f"\n📎 Documents to send ({len(all_files)}):")
         for f in all_files:
             print(f"   • {os.path.basename(f)}")
     else:
-        print("\n⚠️  No documents to send. Only text messages will be sent.")
+        print("\n⚠️  No documents. Only text messages will be sent.")
 
-    # 4. Launch Chrome with persistent profile
+    # 4. Launch Chrome
     options = Options()
     options.add_argument("--log-level=3")
     options.add_argument(f"--user-data-dir={CHROME_PROFILE_DIR}")
@@ -211,199 +579,66 @@ def main():
         if not raw_phone or raw_phone.lower() == 'nan':
             continue
 
-        # Clean the phone number:
-        # - Remove non-breaking spaces and regular whitespace
-        # - If multiple numbers (separated by \n or comma), take the first one
-        # - Remove decimal point from float conversion (e.g., 9876543210.0)
-        cleaned = raw_phone.replace('\xa0', '').strip()
-        # Split by newline or comma, take the first number
-        first_number = re.split(r'[\n,]', cleaned)[0].strip()
-        # Remove decimal point (from .numbers float)
-        number = first_number.split(".")[0].strip()
-        # Remove any remaining non-digit characters
-        number = re.sub(r'[^\d]', '', number)
-        # Add country code if it's a 10-digit Indian number
-        if len(number) == 10:
-            number = "91" + number
+        # Extract ALL numbers from this cell (handles merged/comma/newline)
+        numbers = extract_all_numbers(raw_phone)
+        if not numbers:
+            continue
 
-        # Get name if NAME_COLUMN is configured
+        # Get name if configured
         name = None
         if NAME_COLUMN and NAME_COLUMN in df.columns:
             raw_name = str(row.get(NAME_COLUMN, ""))
             if raw_name and raw_name.lower() != 'nan':
                 name = raw_name.strip()
 
-        display_label = name if name else number
-        print(f"\n{'─' * 50}")
-        print(f"📤 [{sent_count + 1}/{BATCH_LIMIT}] Sending to: {display_label}")
-        print(f"   📞 Number: {number}")
+        # Send to EACH number extracted from this cell
+        all_statuses = []
+        for num_idx, number in enumerate(numbers):
+            if sent_count >= BATCH_LIMIT:
+                break
 
-        # Send message as-is from message.txt (no personalization)
-        message_to_send = base_message
+            display = name if name else number
+            if len(numbers) > 1:
+                display = f"{display} ({num_idx + 1}/{len(numbers)})"
 
-        try:
-            # -------- STEP 1: SEND TEXT MESSAGE --------
-            encoded_msg = urllib.parse.quote(message_to_send)
-            url = f"https://web.whatsapp.com/send?phone={number}&text={encoded_msg}"
-            driver.get(url)
-            time.sleep(PAGE_LOAD_DELAY)
-
-            page_src = driver.page_source.lower()
-            if "phone number shared via url is invalid" in page_src:
-                print(f"   ❌ Invalid number: {number}")
-                df.at[index, STATUS_COLUMN] = "INVALID"
-                save_contacts(df, contacts_path, ext)
-                continue
+            print(f"\n{'─' * 50}")
+            print(f"📤 [{sent_count + 1}/{BATCH_LIMIT}] Sending to: {display}")
+            print(f"   📞 Number: {number}")
 
             try:
-                ok_btns = driver.find_elements(By.XPATH, '//div[@role="button"]')
-                for btn in ok_btns:
-                    if btn.text.strip().upper() == "OK":
-                        print(f"   ❌ Error popup detected for: {number}")
-                        df.at[index, STATUS_COLUMN] = "INVALID"
-                        save_contacts(df, contacts_path, ext)
-                        btn.click()
-                        time.sleep(1)
-                        continue
-            except:
-                pass
+                # Check WhatsApp connection before each message
+                check_whatsapp_connection(driver)
 
-            msg_box = wait.until(
-                EC.presence_of_element_located(
-                    (By.XPATH, '//div[@contenteditable="true"][@data-tab="10"]')
-                )
-            )
-            time.sleep(1)
+                result = send_to_number(driver, wait, number, base_message, all_files)
+                all_statuses.append(result)
 
-            msg_box.send_keys(Keys.ENTER)
-            print(f"   ✅ Text message sent to {display_label}")
-            time.sleep(MESSAGE_SEND_DELAY)
+                if result == "SENT":
+                    sent_count += 1
+                    delay = random.randint(*BETWEEN_CONTACTS_DELAY)
+                    print(f"   ⏳ Waiting {delay}s...")
+                    time.sleep(delay)
 
-            # -------- STEP 2: SEND ALL FILES AT ONCE --------
-            if all_files:
-                print(f"   📎 Attaching all {len(all_files)} file(s) at once...")
+            except Exception as e:
+                print(f"   ❌ Error: {e}")
+                all_statuses.append("FAILED")
 
-                attach_selectors = [
-                    '//span[@data-icon="plus"]',
-                    '//span[@data-icon="attach-menu-plus"]',
-                    '//span[@data-icon="clip"]',
-                    '//div[@title="Attach"]',
-                    '//button[contains(@aria-label,"Attach")]',
-                    '//span[@data-testid="clip"]',
-                ]
-                attach_clicked = False
-                for sel in attach_selectors:
-                    try:
-                        attach_btn = WebDriverWait(driver, 5).until(
-                            EC.element_to_be_clickable((By.XPATH, sel))
-                        )
-                        attach_btn.click()
-                        attach_clicked = True
-                        break
-                    except:
-                        continue
+                # Check if WhatsApp crashed/disconnected
+                try:
+                    check_whatsapp_connection(driver)
+                except:
+                    pass
 
-                if not attach_clicked:
-                    print("      ⚠️ Could not open attach menu. Skipping files.")
-                else:
-                    time.sleep(1)
-
-                    doc_menu_selectors = [
-                        '//button[.//span[contains(text(),"Document")]]',
-                        '//li[.//span[contains(text(),"Document")]]',
-                        '//div[contains(text(),"Document")]',
-                        '//span[contains(text(),"Document")]',
-                        '//button[contains(@aria-label,"Document")]',
-                    ]
-                    for sel in doc_menu_selectors:
-                        try:
-                            menu_item = WebDriverWait(driver, 3).until(
-                                EC.element_to_be_clickable((By.XPATH, sel))
-                            )
-                            menu_item.click()
-                            break
-                        except:
-                            continue
-
-                    time.sleep(1)
-
-                    inputs = driver.find_elements(By.XPATH, '//input[@type="file"]')
-                    target_input = None
-                    for inp in inputs:
-                        accept = inp.get_attribute("accept") or ""
-                        if accept == "*":
-                            target_input = inp
-                            break
-                    if target_input is None and inputs:
-                        target_input = inputs[-1]
-
-                    if target_input is None:
-                        print("      ⚠️ No file input found. Skipping files.")
-                    else:
-                        driver.execute_script(
-                            "arguments[0].setAttribute('multiple', 'multiple');",
-                            target_input
-                        )
-
-                        all_paths = "\n".join(all_files)
-                        target_input.send_keys(all_paths)
-                        print(f"      📄 All {len(all_files)} files loaded, waiting for preview...")
-                        time.sleep(FILE_PREVIEW_DELAY)
-
-                        try:
-                            popup_btns = driver.find_elements(By.XPATH, '//div[@role="button"]')
-                            for btn in popup_btns:
-                                if btn.text.strip().upper() == "OK":
-                                    print("      ⚠️ Some files rejected. Dismissing popup...")
-                                    btn.click()
-                                    time.sleep(1)
-                                    break
-                        except:
-                            pass
-
-                        send_selectors = [
-                            '//span[@data-icon="send"]',
-                            '//span[@data-icon="send-light"]',
-                            '//div[@aria-label="Send"]',
-                            '//button[contains(@aria-label,"Send")]',
-                            '//span[@data-testid="send"]',
-                        ]
-                        sent_docs = False
-                        for sel in send_selectors:
-                            try:
-                                send_btn = WebDriverWait(driver, 8).until(
-                                    EC.element_to_be_clickable((By.XPATH, sel))
-                                )
-                                send_btn.click()
-                                sent_docs = True
-                                break
-                            except:
-                                continue
-
-                        if sent_docs:
-                            print(f"      ✅ All {len(all_files)} files sent!")
-                        else:
-                            print("      ⚠️ Send btn not found, pressing Enter...")
-                            from selenium.webdriver.common.action_chains import ActionChains
-                            ActionChains(driver).send_keys(Keys.ENTER).perform()
-                            print(f"      ✅ All files sent (Enter)!")
-
-                    time.sleep(3)
-
-            # Mark as SENT
+        # Mark the row status based on results
+        if all(s == "SENT" for s in all_statuses):
             df.at[index, STATUS_COLUMN] = "SENT"
-            sent_count += 1
-            save_contacts(df, contacts_path, ext)
-
-            delay = random.randint(*BETWEEN_CONTACTS_DELAY)
-            print(f"   ⏳ Waiting {delay}s before next contact...")
-            time.sleep(delay)
-
-        except Exception as e:
-            print(f"   ❌ Error sending to {display_label}: {e}")
+        elif all(s == "INVALID" for s in all_statuses):
+            df.at[index, STATUS_COLUMN] = "INVALID"
+        elif any(s == "SENT" for s in all_statuses):
+            df.at[index, STATUS_COLUMN] = "PARTIAL"
+        else:
             df.at[index, STATUS_COLUMN] = "FAILED"
-            save_contacts(df, contacts_path, ext)
-            continue
+
+        save_contacts(df, contacts_path, ext)
 
     print("\n" + "=" * 60)
     print(f"🏁 Batch completed! Messages sent: {sent_count}")

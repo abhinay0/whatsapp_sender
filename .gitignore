@@ -12,6 +12,14 @@ __pycache__/
 *_updated.xlsx
 sent_log.txt
 
+# Generated contacts
+google_contacts.csv
+contacts.txt
+
+# Personal data files (add your own here)
+*.numbers
+List of Higher Educational*.xlsx
+
 # OS files
 .DS_Store
 Thumbs.db
