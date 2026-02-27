@@ -95,25 +95,12 @@ def extract_from_excel(excel_path, output_txt="contacts.txt", phone_col="Phone")
         print(f"❌ Unsupported format: {ext}")
         return
 
-    # Clean column names
-    df.columns = [str(c).strip() for c in df.columns]
-
-    # Try to find the phone column
-    phone_column = None
-    for col in df.columns:
-        if col.lower() in ['phone', 'mobile', 'number', 'contact', 'phone number', 'mobile number']:
-            phone_column = col
-            break
-
-    if phone_column is None:
-        # Use the first column as phone numbers
-        phone_column = df.columns[0]
-        print(f"⚠️  No 'Phone' column found, using first column: '{phone_column}'")
-
+    # Extract numbers from ALL columns (some sheets have numbers in text fields)
     all_numbers = []
-    for val in df[phone_column]:
-        nums = extract_all_numbers(val)
-        all_numbers.extend(nums)
+    for col in df.columns:
+        for val in df[col]:
+            nums = extract_all_numbers(val)
+            all_numbers.extend(nums)
 
     # Deduplicate while preserving order
     seen = set()
