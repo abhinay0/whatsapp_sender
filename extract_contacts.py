@@ -17,7 +17,7 @@ import pandas as pd
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Default master file (change this or pass as argument)
-DEFAULT_EXCEL = "List of Higher Educational Instituions with ESICs.xlsx"
+DEFAULT_EXCEL = "contacts.xlsx"
 
 # Google Contacts CSV columns
 GOOGLE_COLS = [

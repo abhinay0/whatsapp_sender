@@ -16,9 +16,13 @@ sent_log.txt
 google_contacts.csv
 contacts.txt
 
-# Personal data files (add your own here)
+# Documents (your PDFs, images go in Docs/ folder)
+Docs/*
+!Docs/.gitkeep
+
+# Data files
 *.numbers
-List of Higher Educational*.xlsx
+*.xlsx
 
 # OS files
 .DS_Store

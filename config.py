@@ -45,31 +45,32 @@ DOCS_FOLDER = os.path.join(BASE_DIR, "Docs")
 
 # List the exact file names you want to attach.
 # These files must exist inside DOCS_FOLDER.
-FILES_TO_SEND = [
-    "SPIRIT AI Academic.pdf",
-    "SPIRIT AI SOLUTIONS Training Proposal.pdf",
-    "SPIRIT AI SOLUTIONS Training.jpeg",
-    "SPIRITAI SOLUTIONS Training Overview.pdf",
-]
+# Example:
+# FILES_TO_SEND = [
+#     "brochure.pdf",
+#     "proposal.pdf",
+#     "flyer.jpeg",
+# ]
+FILES_TO_SEND = []
 
 # ─────────────────────────────────────────────────────────────────────
 #  BATCH & DELAY SETTINGS
 # ─────────────────────────────────────────────────────────────────────
 # Maximum number of messages to send in one run.
-BATCH_LIMIT = 1
+BATCH_LIMIT = 20
 
 # Delay (in seconds) after the page loads before sending message.
-PAGE_LOAD_DELAY = 2
+PAGE_LOAD_DELAY = 5
 
 # Delay (in seconds) after typing the message before proceeding.
 MESSAGE_SEND_DELAY = 2
 
 # Delay (in seconds) to wait for file previews to load after attaching.
-FILE_PREVIEW_DELAY = 2
+FILE_PREVIEW_DELAY = 5
 
 # Delay range (in seconds) between each contact (random value picked).
 # Helps avoid detection. Format: (min_seconds, max_seconds)
-BETWEEN_CONTACTS_DELAY = (5, 7)
+BETWEEN_CONTACTS_DELAY = (8, 15)
 
 # ─────────────────────────────────────────────────────────────────────
 #  CHROME / BROWSER SETTINGS
